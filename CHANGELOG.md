@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.24] - 2026-12-24
+
+**The keyboard's battery level is shown over the 2.4G dongle.** It is byte 3 of the
+session-query reply, now confirmed on this project's hardware: the byte read 100 at
+full charge and 99 at 99%.
+
+### Added
+- GUI: battery percentage in the title bar, next to the connection badge. It is read
+  when the dongle connects and every 5 minutes, and also by each CPU/GPU send, "Set
+  Clock to Now" and Test Connection. The tooltip gives the time of the reading,
+  because the last value stays up while the keyboard is asleep. Hidden on the cable.
+- CLI: `--handshake` prints the battery level over the dongle.
+
 ## [0.10.23] - 2026-12-24
 
 **The clock and CPU/GPU load now work over the 2.4G dongle.** The monitor fields

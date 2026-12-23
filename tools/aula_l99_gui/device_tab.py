@@ -167,6 +167,7 @@ class DeviceTab(QWidget):
     otherwise they'd miss the first emission and sit disabled forever."""
 
     busy_changed = Signal(bool)
+    battery_read = Signal(int)  # per cent, from a connection test over the dongle
 
     def __init__(self) -> None:
         super().__init__()
@@ -268,6 +269,7 @@ class DeviceTab(QWidget):
             transactions = kb_protocol.build_cable_handshake()
         self._worker = KeyboardWorker(
             device.path, transactions, dongle=device.is_dongle)
+        self._worker.battery.connect(self.battery_read)
         self._worker.finished.connect(self._on_handshake_finished)
         self._thread = start_worker(self._worker)
         self._thread.finished.connect(self._on_thread_stopped)

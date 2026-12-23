@@ -79,6 +79,10 @@ MAX_MONITOR_PERIOD_SECONDS = 60
 DEFAULT_MONITOR_PERIOD_SECONDS = 5
 MONITOR_STOP_WAIT_MS = 1000
 
+# How often the battery is read over the dongle. Deliberately slow: whether a
+# read keeps the keyboard from sleeping is unknown.
+BATTERY_INTERVAL_MS = 5 * 60 * 1000
+
 FILE_PANEL_WIDTH = theme.SIDE_PANEL_WIDTH
 
 # The vendor export XML's macro_type for a plain "act as this key" remap --
@@ -174,6 +178,8 @@ class KeyboardTab(QWidget):
     # (cpu_load, gpu_load) of the monitor stream's most recent send, for the
     # Config tab's readout.
     monitor_loaded = Signal(int, int)
+    # Battery per cent, or None once it is no longer known (not on the dongle).
+    battery_changed = Signal(object)
 
     def __init__(self, selector: DeviceSelector, debug_log: DebugLog) -> None:
         super().__init__()
@@ -184,6 +190,7 @@ class KeyboardTab(QWidget):
         self._busy = False
         self._device_ready = False
         self._dongle = False
+        self._battery_path: str | None = None
         self._poll_worker = None
         self._poll_thread = None
         self._poll_busy = False
@@ -227,6 +234,11 @@ class KeyboardTab(QWidget):
         self._poll_timer.setInterval(DEFAULT_POLL_INTERVAL_MS)
         self._poll_timer.timeout.connect(self._on_poll_tick)
         self._poll_timer.start()
+
+        self._battery_timer = QTimer(self)
+        self._battery_timer.setInterval(BATTERY_INTERVAL_MS)
+        self._battery_timer.timeout.connect(self._read_battery)
+        self._battery_timer.start()
 
     def _build_overlay(self) -> KeyboardOverlay:
         overlay = KeyboardOverlay()
@@ -370,6 +382,13 @@ class KeyboardTab(QWidget):
         self.overlay.setVisible(enabled)
         if not enabled:
             self.overlay.clear_swatches()
+        # `changed` also fires on every periodic refresh; only act on a new
+        # connection.
+        battery_path = path if self._dongle else None
+        if battery_path != self._battery_path:
+            self._battery_path = battery_path
+            self.battery_changed.emit(None)
+            self._read_battery()
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -466,6 +485,8 @@ class KeyboardTab(QWidget):
         self._worker = make_worker(device_path)
         self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_finished)
+        if isinstance(self._worker, KeyboardWorker):
+            self._worker.battery.connect(self._on_battery)
         self._thread = start_worker(self._worker)
         self._thread.finished.connect(self._on_thread_stopped)
 
@@ -532,6 +553,7 @@ class KeyboardTab(QWidget):
         self._monitor_worker.finished.connect(self._on_monitor_finished)
         self._monitor_worker.sent.connect(self.monitor_loaded)
         self._monitor_worker.sent.connect(self._on_monitor_sent)
+        self._monitor_worker.battery.connect(self._on_battery)
         self._monitor_thread = start_worker(self._monitor_worker)
         self._set_monitoring(True)
         self._debug_log.append(
@@ -620,6 +642,28 @@ class KeyboardTab(QWidget):
             self._pending_monitor = False
             self._start_monitor_stream()
 
+    # -- battery ------------------------------------------------------------
+
+    def _read_battery(self) -> None:
+        """Read the battery level over the dongle, silently: a keyboard that
+        is asleep or switched off just doesn't answer. Uses the colour poll's
+        slot, so writes and the CPU/GPU stream queue behind it. Skipped while
+        the stream runs, because every send reports the battery anyway."""
+        if (self._battery_path is None or self._busy or self._external_busy
+                or self._monitoring or self._poll_busy):
+            return
+        self._poll_busy = True
+        self._poll_worker = KeyboardWorker(
+            self._battery_path, kb_protocol.build_dongle_handshake(),
+            timeout=DONGLE_STREAM_TIMEOUT_SECONDS, dongle=True)
+        self._poll_worker.battery.connect(self._on_battery)
+        self._poll_thread = start_worker(self._poll_worker)
+        self._poll_thread.finished.connect(self._on_poll_thread_stopped)
+
+    def _on_battery(self, percent: int) -> None:
+        if self._dongle:  # else a late reading from a connection now gone
+            self.battery_changed.emit(percent)
+
     def shutdown(self) -> None:
         """Called by MainWindow just before the app closes. Colour polling
         isn't gated by MainWindow.closeEvent's busy-check (it's a lightweight,
@@ -633,6 +677,7 @@ class KeyboardTab(QWidget):
         fired, so the underlying C++ QThread may no longer exist to call
         into."""
         self._poll_timer.stop()
+        self._battery_timer.stop()
         self._shutting_down = True
         self._stop_monitor_stream()
         if self._poll_busy and self._poll_thread is not None:

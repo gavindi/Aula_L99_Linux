@@ -34,6 +34,7 @@ Also confirmed on real hardware (2.4G dongle `05AC:024F`, interface 3):
   session-init reply varies (`0x08` on the F75 MAX; `0x29` and later `0x03` on the
   same L99 dongle), so `dongle_replies_match()` does not require it to match. Its
   meaning is unknown.
+- Byte 3 of the session-query reply is the battery percentage; `--handshake` prints it.
 - The RTC packet also carries the panel's monitor fields, 3 bytes later than in the
   cable block: clock, CPU load, GPU load, air temperature and humidity all showed
   correctly on the panel (2026-12-24).

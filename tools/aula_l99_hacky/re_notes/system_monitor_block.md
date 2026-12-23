@@ -264,8 +264,11 @@ Earlier versions of this note read the vendor's `DeviceDriver.exe` as shifting b
 treated that as conflicting with the F75_Initializer clock packet. The F75 packet was
 simply the same shift of 3 without the monitor fields. The correct shift came from
 <https://github.com/gregbrunk/l99-control-center>, which had tested it on another L99.
-That project also reports a music feed (`0B 1C 00`) and battery level (byte 3 of the
-`20 01` reply) over the dongle; neither has been checked here.
+That project also reports two other things over the dongle:
+
+- Battery level in byte 3 of the `20 01` reply. Confirmed here on 2026-12-24: `0x64`
+  at 100%, `0x63` at 99%.
+- A music feed (`0B 1C 00`). Not checked here.
 
 ## Applying this
 

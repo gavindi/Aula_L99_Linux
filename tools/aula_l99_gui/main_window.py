@@ -1,6 +1,8 @@
 """Top-level window hosting the device, keyboard and screen tabs."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from PySide6.QtCore import QCoreApplication, QRect, Qt
 from PySide6.QtGui import QAction, QIcon, QMovie, QPixmap
 from PySide6.QtWidgets import (
@@ -103,6 +105,11 @@ class TitleBar(QWidget):
 
         layout.addStretch(1)
 
+        self.battery_label = QLabel()
+        self.battery_label.setObjectName("TitleBatteryLabel")
+        self.battery_label.setVisible(False)
+        layout.addWidget(self.battery_label)
+
         self.usb_icon = QLabel()
         self.usb_icon.setPixmap(QPixmap(str(theme.USB_MODE_ICON)))
         self.usb_icon.setVisible(False)
@@ -130,6 +137,16 @@ class TitleBar(QWidget):
         pixmap = QPixmap(str(icon_path))
         if not pixmap.isNull():
             self.usb_icon.setPixmap(pixmap)
+
+    def set_battery(self, percent: int | None) -> None:
+        """Show the keyboard's battery level; None hides it. The tooltip
+        carries the time because a sleeping keyboard stops answering and the
+        last reading stays up."""
+        self.battery_label.setVisible(percent is not None)
+        if percent is not None:
+            self.battery_label.setText(f"{percent}%")
+            self.battery_label.setToolTip(
+                f"Keyboard battery: {percent}%, read at {datetime.now():%H:%M}")
 
     def set_usb_tooltip(self, text: str) -> None:
         self.usb_icon.setToolTip(text)
@@ -230,6 +247,8 @@ class MainWindow(QMainWindow):
         self._title_bar = TitleBar(self)
         if self._tray_enabled:
             self._create_tray_icon()
+        self._keyboard_tab.battery_changed.connect(self._title_bar.set_battery)
+        self._device_tab.battery_read.connect(self._title_bar.set_battery)
         self._keyboard_found = False
         self._keyboard_kind = ""
         self._screen_found = False

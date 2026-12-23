@@ -605,3 +605,12 @@ def test_resolve_hid_usage_accepts_numbers_any_form():
 def test_resolve_hid_usage_rejects_garbage(text):
     with pytest.raises(ValueError):
         protocol.resolve_hid_usage(text)
+
+
+def test_dongle_battery_percent_from_captured_replies():
+    full = bytes.fromhex("20010064" + "00" * 27 + "85")
+    used = bytes.fromhex("20010063" + "00" * 27 + "84")
+    assert protocol.dongle_battery_percent(full) == 100
+    assert protocol.dongle_battery_percent(used) == 99
+    assert protocol.dongle_battery_percent(protocol.SESSION_INIT_IN) is None
+    assert protocol.dongle_battery_percent(used[:-1] + b"\x00") is None

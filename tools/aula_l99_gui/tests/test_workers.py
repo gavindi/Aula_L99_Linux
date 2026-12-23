@@ -26,6 +26,9 @@ class FakeHidraw:
     def __exit__(self, *exc):
         return False
 
+    def drain(self):
+        pass
+
     def write(self, payload: bytes) -> None:
         self.written.append(bytes(payload))
 

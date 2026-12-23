@@ -155,7 +155,10 @@ def cmd_handshake(args: argparse.Namespace) -> int:
     with HidrawTransport(device.path, timeout_seconds=args.timeout) as transport:
         transport.drain()
         for tx in protocol.build_dongle_handshake():
-            _run_dongle(transport, tx, args.debug)
+            battery = protocol.dongle_battery_percent(
+                _run_dongle(transport, tx, args.debug))
+            if battery is not None:
+                print(f"battery: {battery}%")
     return 0
 
 

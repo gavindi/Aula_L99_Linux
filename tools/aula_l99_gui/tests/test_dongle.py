@@ -38,7 +38,10 @@ class _Selector(QObject):
 class _Thread(QObject):
     finished = Signal()
 
-    def wait(self, _ms):
+    def quit(self):
+        pass
+
+    def wait(self, _ms=0):
         return True
 
 
@@ -96,6 +99,8 @@ def tab(app, started):
     tab = keyboard_tab.KeyboardTab(selector, DebugLog())
     tab._poll_timer.stop()
     selector.connect_as("dongle")
+    tab._on_poll_thread_stopped()  # the battery read a new connection starts
+    started.clear()
     yield tab
     tab.shutdown()
 
@@ -179,3 +184,73 @@ def test_stream_stops_when_the_connection_changes(tab, started):
     assert tab.is_monitoring
     tab._selector.connect_as("cable")
     assert not tab.is_monitoring
+
+
+def _query_reply(percent):
+    body = bytearray(kb_protocol.SESSION_QUERY_IN[:-1])
+    body[kb_protocol.SESSION_QUERY_BATTERY_BYTE] = percent
+    return kb_protocol.finalize_dongle_packet(bytes(body))
+
+
+def test_battery_is_read_once_per_connection_and_cleared_on_cable(app, started, monkeypatch):
+    monkeypatch.setattr(
+        workers, "HidrawTransport", _Hidraw([kb_protocol.SESSION_INIT_IN, _query_reply(99)]))
+    selector = _Selector()
+    tab = keyboard_tab.KeyboardTab(selector, DebugLog())
+    tab._poll_timer.stop()
+    seen = []
+    tab.battery_changed.connect(seen.append)
+    selector.connect_as("dongle")
+    assert len(started) == 1
+    started[0].run()
+    tab._on_poll_thread_stopped()
+    selector.connect_as("dongle")  # the periodic refresh
+    assert len(started) == 1
+    assert seen == [None, 99]
+    selector.connect_as("cable")
+    assert seen == [None, 99, None]
+    tab._on_battery(98)  # a late reading
+    assert seen == [None, 99, None]
+    tab.shutdown()
+
+
+def test_a_silent_keyboard_does_not_raise_a_dialog_for_the_battery(tab, started, monkeypatch):
+    errors = []
+    monkeypatch.setattr(
+        keyboard_tab.QMessageBox, "critical", lambda *args: errors.append(args))
+    monkeypatch.setattr(workers, "HidrawTransport", _Hidraw([None]))
+    tab._read_battery()
+    started[0].run()
+    assert not errors
+
+
+def test_clock_waits_for_a_battery_read_in_flight(tab, started):
+    tab._read_battery()
+    tab.set_clock_now()
+    assert len(started) == 1
+    tab._on_poll_thread_stopped()
+    assert len(started) == 2
+
+
+def test_stream_reports_the_battery(tab, started, monkeypatch):
+    monkeypatch.setattr(workers, "HidrawTransport", _Hidraw(
+        [kb_protocol.SESSION_INIT_IN, _query_reply(80), kb_protocol.RTC_SET_ACK]))
+    seen = []
+    tab.battery_changed.connect(seen.append)
+    tab.set_monitoring(True)
+    started[0].sent.connect(lambda *_args: started[0].stop())
+    started[0].run()
+    assert seen == [80]
+
+
+def test_title_bar_shows_and_hides_the_battery(app):
+    from PySide6.QtWidgets import QMainWindow
+
+    from aula_l99_gui.main_window import TitleBar
+
+    window = QMainWindow()
+    bar = TitleBar(window)
+    bar.set_battery(99)
+    assert bar.battery_label.text() == "99%" and not bar.battery_label.isHidden()
+    bar.set_battery(None)
+    assert bar.battery_label.isHidden()

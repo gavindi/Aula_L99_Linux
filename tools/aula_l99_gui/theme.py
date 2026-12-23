@@ -414,7 +414,7 @@ QToolTip {{
 QWidget#TitleBar {{
     background: {TITLE_BAR_BG};
 }}
-QLabel#TitleModeLabel {{
+QLabel#TitleModeLabel, QLabel#TitleBatteryLabel {{
     font-weight: bold;
     color: {TEXT};
 }}

@@ -117,7 +117,8 @@ stream left running is resumed at the next start only on the cable, since over t
 dongle the keyboard runs on battery. The connection
 badge left of the minimise button follows which connection the keyboard is on:
 the 2.4G radio-wave icon (`24g_mode.png`) over the dongle, the USB-plug icon
-(`usb_mode.png`) on the cable.
+(`usb_mode.png`) on the cable. Over the dongle the battery percentage is shown beside
+it, read on connecting and every 5 minutes; its tooltip says when it was last read.
 
 **Keyboard tab**
 - **Test Connection**: opens and closes a session, proving the channel works.

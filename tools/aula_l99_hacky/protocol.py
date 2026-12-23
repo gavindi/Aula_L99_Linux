@@ -483,9 +483,9 @@ DONGLE_PACKET_SIZE = 32
 # 2026-12-24.
 SESSION_INIT_VARYING_BYTE = 11
 
-# Byte 3 of the session-query reply: battery per cent, as reported by
-# github.com/gregbrunk/l99-control-center (which read 80 on an L99). Only 100
-# has been seen with this project's own keyboard, so not confirmed here.
+# Byte 3 of the session-query reply: battery per cent, first reported by
+# github.com/gregbrunk/l99-control-center. Confirmed here on 2026-12-24: it read
+# 100 at full charge and 99 once the battery had dropped to 99%.
 SESSION_QUERY_BATTERY_BYTE = 3
 
 SESSION_INIT_OUT = bytes.fromhex(
@@ -594,6 +594,14 @@ def dongle_replies_match(reply: bytes, expected: bytes) -> bool:
     }.get(expected[0])
     return all(reply[i] == expected[i]
                for i in range(DONGLE_PACKET_SIZE - 1) if i != varying)
+
+
+def dongle_battery_percent(reply: bytes) -> int | None:
+    """Battery level from a session-query reply; None for any other reply."""
+    if not dongle_replies_match(reply, SESSION_QUERY_IN):
+        return None
+    percent = reply[SESSION_QUERY_BATTERY_BYTE]
+    return percent if percent <= 100 else None
 
 
 def parse_hex_packet(value: str) -> bytes:

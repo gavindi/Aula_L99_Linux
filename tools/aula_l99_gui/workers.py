@@ -46,8 +46,8 @@ DONGLE_NO_REPLY = (
     "No reply over the 2.4G dongle. Check that the keyboard is switched on, "
     "awake and set to 2.4G."
 )
-# Reply timeout for the CPU/GPU stream over the dongle. Must stay well under
-# keyboard_tab.MONITOR_STOP_WAIT_MS, or stopping could give up on a thread
+# Reply timeout for the CPU/GPU stream and battery reads over the dongle. Must
+# stay well under keyboard_tab.MONITOR_STOP_WAIT_MS, or stopping could give up on a thread
 # that is still waiting for a sleeping keyboard.
 DONGLE_STREAM_TIMEOUT_SECONDS = 0.5
 
@@ -86,6 +86,7 @@ class KeyboardWorker(QObject):
     """
 
     progress = Signal(int, int, str, bool)  # index, total, name, acked
+    battery = Signal(int)  # per cent; dongle path only
     finished = Signal(bool, str)  # success, message
 
     def __init__(self, device_path: str, transactions: list,
@@ -104,6 +105,8 @@ class KeyboardWorker(QObject):
             failures = 0
             total = len(self._transactions)
             with HidrawTransport(self._device_path, timeout_seconds=self._timeout) as transport:
+                if self._dongle:
+                    transport.drain()  # a late reply to an earlier write
                 for i, tx in enumerate(self._transactions):
                     attempts = kb_protocol.SESSION_OPEN_RETRIES if tx.retry_until_ack else 1
                     acked = True
@@ -125,6 +128,9 @@ class KeyboardWorker(QObject):
                                             reply, tx.expected_reply)
                                     )
                                 )
+                                percent = kb_protocol.dongle_battery_percent(reply)
+                                if percent is not None:
+                                    self.battery.emit(percent)
                             else:
                                 acked = True
                         else:
@@ -320,6 +326,7 @@ class MonitorStreamWorker(QObject):
 
     finished = Signal(bool, str)
     sent = Signal(int, int)  # cpu_load, gpu_load of the most recent send
+    battery = Signal(int)  # per cent; dongle path only
 
     def __init__(self, device_path: str,
                  load_fn: Callable[[], kb_protocol.MonitorData],
@@ -427,6 +434,9 @@ class MonitorStreamWorker(QObject):
             time.sleep(self._gap)
             if not kb_protocol.dongle_replies_match(reply, tx.expected_reply):
                 failures += 1
+            percent = kb_protocol.dongle_battery_percent(reply)
+            if percent is not None:
+                self.battery.emit(percent)
         return failures
 
 
