@@ -314,20 +314,11 @@ def cmd_rtc(args: argparse.Namespace) -> int:
             return _stream_rtc(device, transactions, args)
         return 1 if _run_sequence(device, transactions, args) else 0
 
-    if not monitor.is_empty:
-        print("warning: the dongle's monitor-field offsets are unverified and "
-              "conflict with its prior-art clock layout; see "
-              "build_dongle_rtc_packet", file=sys.stderr)
     print(f"using {device.path}; {what}")
     with HidrawTransport(device.path, timeout_seconds=args.timeout) as transport:
         transport.drain()
-        for tx in protocol.build_dongle_handshake():
+        for tx in protocol.build_dongle_rtc_transfer(now, monitor):
             _run_dongle(transport, tx, args.debug)
-        rtc = protocol.Transaction(
-            "rtc-set", protocol.build_dongle_rtc_packet(now, monitor), True,
-            protocol.RTC_SET_ACK
-        )
-        _run_dongle(transport, rtc, args.debug)
     return 0
 
 

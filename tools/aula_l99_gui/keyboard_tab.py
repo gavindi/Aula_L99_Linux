@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import pathlib
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from typing import Callable
 
 import defusedxml.ElementTree as safe_ET
@@ -47,6 +48,7 @@ from .keyboard_overlay import KeyboardOverlay
 from .monitor_stats import MonitorSampler
 from .workers import (
     CLOCK_SENDS,
+    DONGLE_STREAM_TIMEOUT_SECONDS,
     CallableResultWorker,
     ClockSetWorker,
     KeyboardWorker,
@@ -181,6 +183,7 @@ class KeyboardTab(QWidget):
         self._worker = None
         self._busy = False
         self._device_ready = False
+        self._dongle = False
         self._poll_worker = None
         self._poll_thread = None
         self._poll_busy = False
@@ -189,6 +192,7 @@ class KeyboardTab(QWidget):
         self._pending_monitor = False
         self._monitor_worker = None
         self._monitor_thread = None
+        self._monitor_path: str | None = None
         self._monitoring = False
         self._monitor_period = settings.monitor_period_seconds()
         self._shutting_down = False
@@ -352,8 +356,17 @@ class KeyboardTab(QWidget):
 
     # -- device handling --------------------------------------------------
 
-    def _on_device_changed(self, status: str, enabled: bool) -> None:
+    def _on_device_changed(self, status: str, enabled: bool,
+                           _found: bool = False, kind: str = "") -> None:
         self._device_ready = enabled
+        self._dongle = kind == "dongle"
+        # E.g. the cable was plugged in while streaming over the dongle, which
+        # stays present: the stream would carry on with nobody listening.
+        path = self._selector.current_path()
+        if self._monitoring and path is not None and path != self._monitor_path:
+            self._debug_log.append(
+                "Keyboard", "-- connection changed, stopping the CPU/GPU stream")
+            self._stop_monitor_stream()
         self.overlay.setVisible(enabled)
         if not enabled:
             self.overlay.clear_swatches()
@@ -372,9 +385,18 @@ class KeyboardTab(QWidget):
 
     def set_clock_now(self) -> None:
         """Set the keyboard's onboard RTC to the host's current time. Called
-        from the Config tab's button. Takes about 4s: the write has to be
+        from the Config tab's button.
+
+        Over the dongle one write does it. Over the cable it takes about 4s: the write has to be
         repeated while colour polling is paused, or the panel can miss it
         (see ClockSetWorker). Being busy is what holds polling off."""
+        if self._dongle:
+            transactions = kb_protocol.build_dongle_rtc_transfer(datetime.now())
+            self._run_worker(
+                lambda device_path: KeyboardWorker(
+                    device_path, transactions, dongle=True),
+                len(transactions))
+            return
         self._run_worker(ClockSetWorker, CLOCK_SENDS)
 
     def set_poll_interval(self, interval_ms: int) -> None:
@@ -401,6 +423,12 @@ class KeyboardTab(QWidget):
         return self._busy
 
     def _run_transactions(self, transactions: list) -> None:
+        """Run a cable-format write. The dongle speaks a different format."""
+        if self._dongle:
+            QMessageBox.warning(
+                self, "Keyboard", "This needs the USB cable; it isn't "
+                "supported over the 2.4G dongle.")
+            return
         self._run_worker(
             lambda device_path: KeyboardWorker(device_path, transactions),
             len(transactions))
@@ -497,7 +525,10 @@ class KeyboardTab(QWidget):
         # /proc/stat deltas as state, so sharing it across the two threads is
         # safe (the worker is the only one calling it).
         self._monitor_worker = MonitorStreamWorker(
-            device_path, MonitorSampler(), period=self._monitor_period)
+            device_path, MonitorSampler(), period=self._monitor_period,
+            timeout=DONGLE_STREAM_TIMEOUT_SECONDS if self._dongle else 1.0,
+            dongle=self._dongle)
+        self._monitor_path = device_path
         self._monitor_worker.finished.connect(self._on_monitor_finished)
         self._monitor_worker.sent.connect(self.monitor_loaded)
         self._monitor_worker.sent.connect(self._on_monitor_sent)

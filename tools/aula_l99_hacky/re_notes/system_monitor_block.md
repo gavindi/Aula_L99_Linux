@@ -240,27 +240,32 @@ flipped; the read order is unambiguous in the code.
 
 ## The 2.4G dongle path
 
-A second code path builds the same field set for the dongle transport
-(`05AC:024F`), sending one 33-byte packet instead of the 65-byte feature
-reports, with every field shifted +4 -- year at 7, hardware at 17..20,
-weather at 21..25, trailer at 26. Consistent with the dongle framing carrying
-a 4-byte prefix. Never captured, so treat those offsets as a lead rather than
-a layout.
+**Confirmed on hardware, 2026-12-24.** Over the dongle (`05AC:024F`) the clock and
+monitor fields go in one 32-byte packet, `0C 10 00`, then the cable block's bytes
+1..21 shifted by 3:
 
-**This contradicts the dongle packet `protocol.py` already had.** That one
-comes from F75_Initializer prior art and puts the tag at 4..5, the clock at
-6..11 and `AA 55` at 17..18 -- a shift of +3, not +4, and its trailer sits
-exactly where the vendor layout puts the first monitor byte. The two disagree
-by one byte throughout, so no splice of them is a packet either source
-supports; at least one reading is wrong.
+| Bytes | Field |
+|---|---|
+| 0..2 | `0C 10 00` |
+| 4, 5 | view, `5A` tag |
+| 6..11 | year, month, day, hour, minute, second |
+| 13 | weekday, Sunday = 0 |
+| 16..19 | CPU load, CPU temp, GPU load, GPU temp |
+| 20..24 | air temp, high, low, condition, humidity |
+| 25..26 | `AA 55` (17..18 in a clock-only packet) |
+| 31 | checksum: sum of bytes 0..30 |
 
-`build_dongle_rtc_packet()` therefore switches layout on whether monitor data
-was supplied: prior art unchanged for a clock-only write, the vendor's +4
-layout when there are monitor fields to place. Not a design, just a way to
-avoid silently corrupting the one of the two that someone might have been
-relying on. Since the prior art is from a *different keyboard* and the +4
-reading is this device's own code, the +4 layout is the better bet -- but no
-L99 dongle has ever been tested, so whoever gets one should expect to try both.
+`--rtc --cpu-load 42 --gpu-load 67 --air-temp 13 --humidity 58` sent through the
+dongle, after the handshake, put the right time and all four numbers in the right
+places on the panel. The other fields were sent as zero, so their positions follow
+from the layout rather than from a separate check.
+
+Earlier versions of this note read the vendor's `DeviceDriver.exe` as shifting by 4 and
+treated that as conflicting with the F75_Initializer clock packet. The F75 packet was
+simply the same shift of 3 without the monitor fields. The correct shift came from
+<https://github.com/gregbrunk/l99-control-center>, which had tested it on another L99.
+That project also reports a music feed (`0B 1C 00`) and battery level (byte 3 of the
+`20 01` reply) over the dongle; neither has been checked here.
 
 ## Applying this
 

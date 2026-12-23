@@ -31,10 +31,13 @@ Also confirmed on real hardware (2.4G dongle `05AC:024F`, interface 3):
 - The F75_Initializer dongle probes work on the L99 dongle unchanged: the
   session-init and session-query packets get their expected replies, and an
   RTC-set returns the prior-art ack (`0C 10 00 00 … 1C`). Byte 11 of the
-  session-init reply is a per-device firmware version — `0x08` on the F75 MAX,
-  `0x29` on the L99 dongle under test — stable across sessions and unchanged
-  before/after the keyboard pairs, so `dongle_replies_match()` does not require
-  it to match. Keystrokes from a paired keyboard arrive on interface 0, not
+  session-init reply varies (`0x08` on the F75 MAX; `0x29` and later `0x03` on the
+  same L99 dongle), so `dongle_replies_match()` does not require it to match. Its
+  meaning is unknown.
+- The RTC packet also carries the panel's monitor fields, 3 bytes later than in the
+  cable block: clock, CPU load, GPU load, air temperature and humidity all showed
+  correctly on the panel (2026-12-24).
+- Keystrokes from a paired keyboard arrive on interface 0, not
   this vendor channel.
 
 Decoded but **not** confirmed on hardware: byte 1 of the `0x28` block being a
@@ -55,8 +58,7 @@ polls `0xF5` ~27x/s to mirror the keyboard's current LED state in its preview,
 rather than driving the lighting from the PC. On the dongle, only the handshake
 and RTC-set have been tested: its colour/effect/settings commands still await a
 capture of the vendor app driving the dongle (its 32-byte framing differs from
-the cable's 64-byte blocks), and the RTC block's monitor-field offsets remain
-unverified against the dongle.
+the cable's 64-byte blocks).
 
 ## Usage
 

@@ -111,8 +111,10 @@ usable device is selected, so a greyed-out tab always says why. The keyboard is
 recognized on both its connections — the wired `0C45:800A` and the 2.4G dongle
 (`05AC:024F`, its vendor interface 3) — and Test Connection works on either: the
 dongle path runs the same session-init/session-query handshake the CLI uses.
-Only the dongle is present, the lighting, colour and clock features stay
-disabled (they're cable-only), and the status line says so. The connection
+Over the dongle, "Set Clock to Now" and "Send CPU/GPU Load" also work; everything
+else needs the cable and stays disabled, and the status line says so. A CPU/GPU
+stream left running is resumed at the next start only on the cable, since over the
+dongle the keyboard runs on battery. The connection
 badge left of the minimise button follows which connection the keyboard is on:
 the 2.4G radio-wave icon (`24g_mode.png`) over the dongle, the USB-plug icon
 (`usb_mode.png`) on the cable.
@@ -123,8 +125,8 @@ the 2.4G radio-wave icon (`24g_mode.png`) over the dongle, the USB-plug icon
 - **Effect**: pick one of the 20 built-in effects (tagged confirmed/untested — see
   `aula_l99_hacky/README.md` for what that means) plus speed and brightness, and run
   it.
-- **Clock**: set the keyboard's RTC to the current time. Takes about 4 seconds,
-  because the write is repeated with colour polling paused.
+- **Clock**: set the keyboard's RTC to the current time. Over the cable this takes about
+  4 seconds, because the write is repeated with colour polling paused.
 
 **Touchscreen tab**
 - **Upload Image**: send a single image to `photo-frame` or `background`. Pick an

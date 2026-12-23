@@ -37,8 +37,8 @@ from .version import APP_VERSION
 from .workers import KeyboardWorker, start_worker
 
 DONGLE_DETECTED_MESSAGE = (
-    "Using {path} (2.4G dongle) -- detection and the connection test work "
-    "over the dongle; lighting, colour and clock features remain cable-only."
+    "Using {path} (2.4G dongle) -- the clock, CPU/GPU load and connection "
+    "test work over the dongle; everything else needs the USB cable."
 )
 
 KEYBOARD_LAYOUT_IMAGE = theme.THEME / "keyboard" / "img_keyboard_layout.png"
@@ -140,8 +140,8 @@ class DeviceSelector(QGroupBox):
         self._status = status
         self._enabled = enabled
         # A known VID:PID match (cable, dongle, or screen), independent of
-        # `enabled` -- the dongle is recognized but only its detection and
-        # connection test are supported, yet it's still "our" hardware.
+        # `enabled`, which means the cable: the dongle supports only a few
+        # features, and tabs offering those check the connection kind.
         self._found = index >= 0
         self._kind = _connection_kind(self._devices[index]) if index >= 0 else ""
         self.status_label.setText(status)

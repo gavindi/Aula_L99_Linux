@@ -274,6 +274,7 @@ def test_dongle_packet_without_monitor_data_is_the_prior_art_layout():
     assert len(packet) == protocol.DONGLE_PACKET_SIZE
     assert packet[4:6] == bytes([0x01, protocol.RTC_TAG])
     assert packet[6:12] == bytes([26, 8, 1, 5, 14, 50])
+    assert packet[13] == 6  # Saturday; this was once a constant 5
     assert packet[17:19] == protocol.TRAILER
     assert packet[-1] == protocol.checksum(packet[:-1])
 
@@ -282,11 +283,16 @@ def test_dongle_packet_with_monitor_data_uses_the_shifted_layout():
     packet = protocol.build_dongle_rtc_packet(CAPTURED_WHEN, CAPTURED_MONITOR)
     assert len(packet) == protocol.DONGLE_PACKET_SIZE
     shift = protocol.RTC_DONGLE_SHIFT
+    assert shift == 3
+    assert packet[:3] == bytes([0x0C, 0x10, 0x00])
+    # Everything but the trailer and checksum is the cable block, moved along.
+    assert packet[4:25] == CAPTURED_BLOCK[1:22]
     assert packet[protocol.RTC_OFF_TAG + shift] == protocol.RTC_TAG
     assert packet[protocol.RTC_OFF_YEAR + shift] == 26
     assert packet[protocol.RTC_OFF_CPU_LOAD + shift] == 6
     assert packet[protocol.RTC_OFF_HUMIDITY + shift] == 95
     trailer_at = protocol.RTC_OFF_HUMIDITY + shift + 1
+    assert trailer_at == 25
     assert packet[trailer_at:trailer_at + 2] == protocol.TRAILER
     assert packet[-1] == protocol.checksum(packet[:-1])
 
@@ -381,11 +387,11 @@ def test_stream_frame_has_no_session_framing_and_commits_last():
 
 
 def test_dongle_session_init_reply_is_the_l99_dongles_own_bytes():
-    # Read back from the real L99 dongle (05AC:024F) with the keyboard paired
-    # and unpaired: identical every time, byte 11 = 0x29 (0x08 on the F75).
+    # Read back from the real L99 dongle (05AC:024F) in August 2026. Byte 11
+    # varies: see test_dongle_replies_match_accepts_the_december_reply.
     reply = protocol.SESSION_INIT_IN
     assert len(reply) == protocol.DONGLE_PACKET_SIZE
-    assert reply[protocol.SESSION_INIT_VERSION_BYTE] == 0x29
+    assert reply[protocol.SESSION_INIT_VARYING_BYTE] == 0x29
     assert reply[-1] == protocol.checksum(reply[:-1])
     assert reply[:7] == bytes.fromhex("02000040300000")
     assert reply[7:11] == bytes.fromhex("450c0a80")
@@ -402,6 +408,27 @@ def test_dongle_replies_match_tolerates_the_version_byte():
     assert not protocol.dongle_replies_match(bytes(other), protocol.SESSION_INIT_IN)
     assert not protocol.dongle_replies_match(
         protocol.SESSION_INIT_IN, bytes.fromhex("00"))
+
+
+def test_dongle_replies_match_accepts_the_december_reply():
+    # The same dongle, 2026-12-24: byte 11 had changed from 0x29 to 0x03.
+    reply = bytes.fromhex(
+        "02000040300000450c0a800301ffff000000000000000000000000000000004f")
+    assert protocol.dongle_replies_match(reply, protocol.SESSION_INIT_IN)
+
+
+def test_dongle_replies_match_accepts_any_battery_level():
+    query = bytearray(protocol.SESSION_QUERY_IN)
+    query[protocol.SESSION_QUERY_BATTERY_BYTE] = 80
+    assert not protocol.dongle_replies_match(bytes(query), protocol.SESSION_QUERY_IN)
+    query[-1] = protocol.checksum(query[:-1])
+    assert protocol.dongle_replies_match(bytes(query), protocol.SESSION_QUERY_IN)
+
+    # Only those two replies have a byte that may vary.
+    ack = bytearray(protocol.RTC_SET_ACK)
+    ack[3] = 1
+    ack[-1] = protocol.checksum(ack[:-1])
+    assert not protocol.dongle_replies_match(bytes(ack), protocol.RTC_SET_ACK)
 
 
 def test_parse_color_blocks_rejects_a_short_block():

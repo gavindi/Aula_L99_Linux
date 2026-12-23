@@ -357,10 +357,9 @@ class MainWindow(QMainWindow):
         self._keyboard_status = status
         self._update_usb_icon()
         # Resume a monitor stream the previous run left running. Deferred
-        # until the *cable* keyboard is actually usable (enabled) because the
-        # stream is a cable-only feature -- the 2.4G dongle is recognized
-        # (found) but can't carry it, and starting it while no device is
-        # selected just raises a warning. The checkbox is restored for the
+        # until the *cable* keyboard is usable (enabled): starting with no
+        # device selected just raises a warning, and over the 2.4G dongle the
+        # keyboard runs on battery, so there the user starts it by hand. The checkbox is restored for the
         # UI, and the stream is started explicitly rather than by relying on
         # the toggle signal: if the box is somehow already checked (the user
         # tried before the device was found), setChecked emits nothing and the

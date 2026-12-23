@@ -49,6 +49,9 @@ class ConfigTab(QWidget):
     def __init__(self, selector: DeviceSelector, debug_log: DebugLog) -> None:
         super().__init__()
         self._device_ready = False
+        # The clock and the CPU/GPU stream also work over the 2.4G dongle;
+        # everything gated on _device_ready is cable-only.
+        self._clock_ready = False
         self._external_busy = False
         self._debug_log = debug_log
 
@@ -76,8 +79,8 @@ class ConfigTab(QWidget):
         row = QHBoxLayout()
         self.set_clock_button = QPushButton("Set Clock to Now")
         self.set_clock_button.setToolTip(
-            "Takes about 4 seconds: the time is sent repeatedly so the "
-            "panel picks it up.")
+            "Takes about 4 seconds over the cable: the time is sent "
+            "repeatedly so the panel picks it up.")
         self.set_clock_button.clicked.connect(self.set_clock_requested)
         row.addWidget(self.set_clock_button)
         row.addStretch(1)
@@ -280,8 +283,10 @@ class ConfigTab(QWidget):
 
     # -- device handling --------------------------------------------------
 
-    def _on_device_changed(self, status: str, enabled: bool) -> None:
+    def _on_device_changed(self, status: str, enabled: bool,
+                           _found: bool = False, kind: str = "") -> None:
         self._device_ready = enabled
+        self._clock_ready = enabled or kind == "dongle"
         self._sync_actions()
 
     def set_external_busy(self, busy: bool) -> None:
@@ -293,7 +298,7 @@ class ConfigTab(QWidget):
         self._sync_actions()
 
     def _sync_actions(self) -> None:
-        self.set_clock_button.setEnabled(self._device_ready and not self._external_busy)
+        self.set_clock_button.setEnabled(self._clock_ready and not self._external_busy)
         self.response_combo.setEnabled(self._device_ready and not self._external_busy)
         self.sleep_combo.setEnabled(self._device_ready and not self._external_busy)
         # The monitor toggle must stay clickable while checked so the user can
@@ -302,9 +307,9 @@ class ConfigTab(QWidget):
         # while the stream is running.
         checked = self.monitor_toggle.isChecked()
         self.monitor_toggle.setEnabled(
-            self._device_ready and (checked or not self._external_busy))
+            self._clock_ready and (checked or not self._external_busy))
         self.monitor_period_spin.setEnabled(
-            self._device_ready and (checked or not self._external_busy))
+            self._clock_ready and (checked or not self._external_busy))
         self.poll_interval_spin.setEnabled(self._device_ready and not self._external_busy)
 
     def _on_monitoring_changed(self, monitoring: bool) -> None:

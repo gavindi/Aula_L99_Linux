@@ -5,6 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.23] - 2026-12-24
+
+**The clock and CPU/GPU load now work over the 2.4G dongle.** The monitor fields
+were being placed one byte too far along in the dongle packet. The right layout
+came from <https://github.com/gregbrunk/l99-control-center> and is confirmed on
+this project's hardware through the CLI.
+
+### Added
+- GUI: "Set Clock to Now" and "Send CPU/GPU Load" are enabled over the dongle.
+  Everything else still needs the cable. A stream left running is resumed at the
+  next start only on the cable, because the dongle means running on battery.
+- `tools/aula_l99_hacky/protocol.py`: `build_dongle_rtc_transfer()`.
+
+### Fixed
+- `build_dongle_rtc_packet()`: monitor fields are shifted by 3, not 4, and the
+  weekday is the real one instead of always Friday.
+- The dongle handshake no longer reports a mismatch when byte 3 of the
+  session-query reply, which appears to be the battery level, isn't 100. That
+  would have failed the GUI's Test Connection.
+- The CPU/GPU stream stops if the keyboard's connection changes, instead of
+  carrying on to a device nobody is using.
+
+### Changed
+- `SESSION_INIT_VERSION_BYTE` is renamed `SESSION_INIT_VARYING_BYTE`: the same
+  dongle has now returned two different values, so it is not a fixed version.
+
 ## [0.10.22] - 2026-12-24
 
 **Lowered the GIF/video upload limit from about 61.75 MB to 26,005,628 bytes, the

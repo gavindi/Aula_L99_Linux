@@ -52,7 +52,7 @@ def _run(worker: workers.KeyboardWorker) -> dict:
 
 def _version_variant(reply: bytes, version: int) -> bytes:
     variant = bytearray(reply)
-    variant[kb_protocol.SESSION_INIT_VERSION_BYTE] = version
+    variant[kb_protocol.SESSION_INIT_VARYING_BYTE] = version
     variant[-1] = kb_protocol.checksum(variant[:-1])
     return bytes(variant)
 

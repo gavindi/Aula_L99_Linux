@@ -198,11 +198,11 @@ WEATHER_CONDITIONS = {
     "heavy-snow": 5,
 }
 
-# The dongle's RTC packet carries the same fields 4 bytes later than the cable
-# block does. UNVERIFIED on two counts: no dongle has ever been tested, and the
-# offsets come from a code path in DeviceDriver.exe that has never been
-# captured on any device.
-RTC_DONGLE_SHIFT = 4
+# The dongle's RTC packet carries the same fields 3 bytes later than the cable
+# block does. Confirmed on hardware 2026-12-24: clock, CPU load, GPU load, air
+# temperature and humidity all showed correctly on the panel. An earlier
+# reading of DeviceDriver.exe had this as 4.
+RTC_DONGLE_SHIFT = 3
 
 # Every monitor field is one byte. The vendor reaches them via _wtoi followed
 # by a low-byte store, so it wraps rather than validating; we accept the signed
@@ -476,11 +476,17 @@ AUDIO_LEVEL_QUANTUM = (8, 5)
 # -- dongle path (prior art, confirmed on the L99) ---------------------------
 DONGLE_PACKET_SIZE = 32
 
-# Byte 11 of the session-init reply is a per-device firmware/build version,
-# not link state: 0x08 on the AULA F75 MAX prior art, 0x29 on the L99 dongle
-# under test, stable across sessions and unchanged before/after pairing. So it
-# must be excluded from reply comparisons -- see dongle_replies_match().
-SESSION_INIT_VERSION_BYTE = 11
+# Byte 11 of the session-init reply varies, so it is excluded from reply
+# comparisons -- see dongle_replies_match(). Meaning unknown. It was first read
+# as a fixed firmware version (0x08 on the F75 MAX prior art, 0x29 on this
+# project's L99 dongle in August 2026), but the same dongle returned 0x03 on
+# 2026-12-24.
+SESSION_INIT_VARYING_BYTE = 11
+
+# Byte 3 of the session-query reply: battery per cent, as reported by
+# github.com/gregbrunk/l99-control-center (which read 80 on an L99). Only 100
+# has been seen with this project's own keyboard, so not confirmed here.
+SESSION_QUERY_BATTERY_BYTE = 3
 
 SESSION_INIT_OUT = bytes.fromhex(
     "0200000000000000000000000000000000000000000000000000000000000002"
@@ -570,13 +576,11 @@ def finalize_dongle_packet(body: bytes) -> bytes:
 def dongle_replies_match(reply: bytes, expected: bytes) -> bool:
     """Whether a dongle-path reply is the expected one.
 
-    The only tolerated differences are SESSION_INIT_VERSION_BYTE and the
-    trailing checksum byte that necessarily follows it: the F75 prior art
-    showed the version byte differing between keyboards, and since the checksum
-    covers it, those two bytes change together. The reply's own checksum is
-    still validated, so a corrupt reply is never accepted. For any packet that
-    is not session-init the version byte is zero in both, so the comparison can
-    only pass if the whole reply matches.
+    One byte may differ in two replies, because it varies in normal use:
+    SESSION_INIT_VARYING_BYTE in session-init, and SESSION_QUERY_BATTERY_BYTE
+    in session-query. The trailing checksum covers it and so differs too. The
+    reply's own checksum is still validated, so a corrupt reply is never
+    accepted, and every other byte has to match.
     """
     if reply == expected:
         return True
@@ -584,11 +588,12 @@ def dongle_replies_match(reply: bytes, expected: bytes) -> bool:
         return False
     if reply[-1] != checksum(reply[:-1]):
         return False
-    return (
-        reply[:SESSION_INIT_VERSION_BYTE] == expected[:SESSION_INIT_VERSION_BYTE]
-        and reply[SESSION_INIT_VERSION_BYTE + 1:-1]
-        == expected[SESSION_INIT_VERSION_BYTE + 1:-1]
-    )
+    varying = {
+        SESSION_INIT_OUT[0]: SESSION_INIT_VARYING_BYTE,
+        SESSION_QUERY_OUT[0]: SESSION_QUERY_BATTERY_BYTE,
+    }.get(expected[0])
+    return all(reply[i] == expected[i]
+               for i in range(DONGLE_PACKET_SIZE - 1) if i != varying)
 
 
 def parse_hex_packet(value: str) -> bytes:
@@ -1166,46 +1171,31 @@ def build_dongle_handshake() -> list[Transaction]:
     ]
 
 
+def build_dongle_rtc_transfer(when: datetime,
+                              monitor: MonitorData | None = None) -> list[Transaction]:
+    """Handshake, then the RTC packet: the sequence confirmed on hardware."""
+    return build_dongle_handshake() + [
+        Transaction("rtc-set", build_dongle_rtc_packet(when, monitor), True,
+                    RTC_SET_ACK),
+    ]
+
+
 def build_dongle_rtc_packet(when: datetime, monitor: MonitorData | None = None) -> bytes:
-    """RTC-set for the 32-byte dongle format. Unconfirmed prior art; the cable
-    path uses build_rtc_blocks() instead.
+    """RTC-set for the 32-byte dongle format; the cable path uses
+    build_rtc_blocks() instead.
 
-    Two mutually incompatible layouts are in play here, and this function picks
-    between them, which is ugly but honest:
-
-    - With no monitor data (the default) it emits the F75_Initializer prior-art
-      packet unchanged: tag at 4..5, clock at 6..11, AA 55 at 17..18.
-    - With monitor data it switches to the layout read out of DeviceDriver.exe's
-      own dongle path: the cable block shifted +RTC_DONGLE_SHIFT, so tag at
-      5..6, clock at 7..12, monitor at 17..25, AA 55 at 26..27.
-
-    Those two disagree by one byte throughout, and the prior art's trailer sits
-    exactly where the vendor layout puts the first monitor field, so there is no
-    splice of the two that either source supports. At least one reading is
-    wrong. The prior art is from a *different keyboard* (AULA F75 MAX) while the
-    vendor layout is this device's own code, which argues for the latter -- but
-    the vendor dongle path has never been captured, and no L99 dongle has ever
-    been tested at all, so neither is confirmed. Whichever you try first, expect
-    to have to try the other.
+    A 3-byte header, then the cable block's fields from byte 1 on, shifted by
+    RTC_DONGLE_SHIFT: view at 4, tag at 5, clock at 6..11, weekday at 13. AA 55
+    follows the last field sent, so it sits at 17..18 for a clock-only packet
+    and at 25..26 when the monitor fields (16..24) are included.
     """
     year = when.year - 2000
     if not 0 <= year <= 255:
         raise ValueError(f"year {when.year} cannot be encoded as year-since-2000")
 
-    if monitor is None or monitor.is_empty:
-        body = bytes(
-            [
-                0x0C, 0x10, 0x00, 0x00, 0x01, 0x5A,
-                year, when.month, when.day, when.hour, when.minute, when.second,
-                0x00, 0x05, 0x00, 0x00, 0x00, 0xAA, 0x55,
-            ]
-            + [0x00] * 12
-        )
-        return finalize_dongle_packet(body)
-
     shift = RTC_DONGLE_SHIFT
     body = bytearray(DONGLE_PACKET_SIZE - 1)
-    body[0:4] = bytes([0x0C, 0x10, 0x00, 0x00])
+    body[0:3] = bytes([0x0C, 0x10, 0x00])
     body[RTC_OFF_VIEW + shift] = 0x01
     body[RTC_OFF_TAG + shift] = RTC_TAG
     body[RTC_OFF_YEAR + shift] = year
@@ -1215,7 +1205,11 @@ def build_dongle_rtc_packet(when: datetime, monitor: MonitorData | None = None) 
     body[RTC_OFF_MINUTE + shift] = when.minute
     body[RTC_OFF_SECOND + shift] = when.second
     body[RTC_OFF_WEEKDAY + shift] = when.isoweekday() % 7
-    _write_monitor_fields(body, monitor, shift)
-    trailer_at = RTC_OFF_HUMIDITY + shift + 1
+
+    if monitor is None or monitor.is_empty:
+        trailer_at = 17
+    else:
+        _write_monitor_fields(body, monitor, shift)
+        trailer_at = RTC_OFF_HUMIDITY + shift + 1
     body[trailer_at:trailer_at + 2] = TRAILER
     return finalize_dongle_packet(bytes(body))

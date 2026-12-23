@@ -42,6 +42,15 @@ PREVIEW_EVERY_N_FRAMES = 3
 CLOCK_SENDS = 4
 CLOCK_SEND_INTERVAL_SECONDS = 1.0
 
+DONGLE_NO_REPLY = (
+    "No reply over the 2.4G dongle. Check that the keyboard is switched on, "
+    "awake and set to 2.4G."
+)
+# Reply timeout for the CPU/GPU stream over the dongle. Must stay well under
+# keyboard_tab.MONITOR_STOP_WAIT_MS, or stopping could give up on a thread
+# that is still waiting for a sleeping keyboard.
+DONGLE_STREAM_TIMEOUT_SECONDS = 0.5
+
 
 def start_worker(worker: QObject) -> QThread:
     """Move `worker` onto a new QThread and start it.
@@ -138,6 +147,8 @@ class KeyboardWorker(QObject):
                 failures == 0,
                 "ok" if failures == 0 else f"{failures} transaction(s) not acked",
             )
+        except TimeoutError as exc:
+            self.finished.emit(False, DONGLE_NO_REPLY if self._dongle else str(exc))
         except (FileNotFoundError, PermissionError, TimeoutError, OSError) as exc:
             self.finished.emit(False, str(exc))
 
@@ -314,9 +325,10 @@ class MonitorStreamWorker(QObject):
                  load_fn: Callable[[], kb_protocol.MonitorData],
                  period: float = 5.0, view: int = 1,
                  gap: float = kb_protocol.PACKET_GAP_SECONDS,
-                 timeout: float = 1.0):
+                 timeout: float = 1.0, dongle: bool = False):
         super().__init__()
         self._device_path = device_path
+        self._dongle = dongle
         self._load_fn = load_fn
         self._period = period
         self._view = view
@@ -357,16 +369,10 @@ class MonitorStreamWorker(QObject):
                 while not self._stop:
                     frame_started = time.monotonic()
                     monitor = self._load_fn()
-                    for tx in kb_protocol.build_rtc_transfer(
-                            datetime.now(), monitor, self._view):
-                        transport.set_feature(bytes([kb_protocol.REPORT_ID]) + tx.outgoing)
-                        time.sleep(self._gap)
-                        if tx.expect_reply:
-                            reply = transport.get_feature(
-                                kb_protocol.REPORT_ID, kb_protocol.PACKET_SIZE + 1)[1:]
-                            time.sleep(self._gap)
-                            if not _is_acked(tx, reply):
-                                failures += 1
+                    if self._dongle:
+                        failures += self._send_dongle(transport, monitor)
+                    else:
+                        failures += self._send_cable(transport, monitor)
                     sends += 1
                     self.sent.emit(monitor.cpu_load, monitor.gpu_load)
                     remaining = self._period - (time.monotonic() - frame_started)
@@ -387,6 +393,41 @@ class MonitorStreamWorker(QObject):
             self.finished.emit(True, message)
         except (FileNotFoundError, PermissionError, TimeoutError, OSError) as exc:
             self.finished.emit(False, str(exc))
+
+    def _send_cable(self, transport, monitor) -> int:
+        """One send over the cable. Returns how many steps went unacked."""
+        failures = 0
+        for tx in kb_protocol.build_rtc_transfer(datetime.now(), monitor, self._view):
+            transport.set_feature(bytes([kb_protocol.REPORT_ID]) + tx.outgoing)
+            time.sleep(self._gap)
+            if tx.expect_reply:
+                reply = transport.get_feature(
+                    kb_protocol.REPORT_ID, kb_protocol.PACKET_SIZE + 1)[1:]
+                time.sleep(self._gap)
+                if not _is_acked(tx, reply):
+                    failures += 1
+        return failures
+
+    def _send_dongle(self, transport, monitor) -> int:
+        """One send over the 2.4G dongle. Returns how many steps failed.
+
+        A missing reply is not an error that ends the stream: the keyboard may
+        just be asleep, and the next send can still land. The rest of this send
+        is skipped, so stop() never waits on more than one timeout.
+        """
+        transport.drain()  # a late reply to an earlier send
+        failures = 0
+        for tx in kb_protocol.build_dongle_rtc_transfer(datetime.now(), monitor):
+            transport.write(bytes([kb_protocol.REPORT_ID]) + tx.outgoing)
+            time.sleep(self._gap)
+            try:
+                reply = transport.read_report(max_length=kb_protocol.DONGLE_PACKET_SIZE)
+            except TimeoutError:
+                return failures + 1
+            time.sleep(self._gap)
+            if not kb_protocol.dongle_replies_match(reply, tx.expected_reply):
+                failures += 1
+        return failures
 
 
 class AudioSpectrumWorker(QObject):
