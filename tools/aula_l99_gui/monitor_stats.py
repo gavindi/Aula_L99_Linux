@@ -58,13 +58,12 @@ class MonitorSampler:
     First call returns a CPU load of 0 -- there is no prior sample to form a
     delta against -- so the panel shows a real value from the second 5s tick
     onwards. The GPU source (nvidia-smi subprocess or a drm sysfs node) is
-    resolved on first call and kept.
+    resolved on first call and kept; the load itself is read on every call.
     """
 
     def __init__(self) -> None:
         self._cpu_idle: int | None = None
         self._cpu_total: int | None = None
-        self._gpu_load: int | None = None
         self._gpu_probe = None
 
     def __call__(self) -> MonitorData:
@@ -78,22 +77,17 @@ class MonitorSampler:
         return percent
 
     def gpu_load(self) -> int:
-        if self._gpu_load is not None:
-            return self._gpu_load
         probe = self._gpu_probe
         if probe is None:
             probe = _resolve_gpu_probe()
             self._gpu_probe = probe
         if probe is None:
-            self._gpu_load = 0
             return 0
         try:
             value = probe()
         except (OSError, ValueError, subprocess.SubprocessError):
-            self._gpu_load = 0
             return 0
-        self._gpu_load = max(0, min(100, value))
-        return self._gpu_load
+        return max(0, min(100, value))
 
 
 def _resolve_gpu_probe():

@@ -160,6 +160,36 @@ different screen. `--rtc-stream SECS` remains useful for a live readout that
 keeps refreshing, as the vendor app's ~1 Hz stream does, but it is not a
 reliability workaround.
 
+## Colour polling can lose a clock write
+
+Tested on hardware on 2026-12-24, over the cable, watching the panel's clock.
+"Poll" means `OP_COLOR_QUERY` reads about 100ms apart, as the GUI does. All
+writes had zero monitor fields unless noted.
+
+| sequence | clock changed? |
+|---|---|
+| one write, no polling (load 0, and load 1) | yes |
+| write, poll (load 0, and load 1) | yes |
+| poll 5s, write, nothing further | yes |
+| poll, write, poll (load 0, load 1, and the GUI's own code) | no |
+| poll, `OP_END`, write, poll | no |
+| poll, 1s quiet, write, poll | no |
+| poll, write, 0.5s / 2s / 5s quiet, poll | no |
+| poll, write, 45s quiet, poll | no |
+| poll, 15 writes 1s apart, poll | yes |
+| poll, 20s quiet, write, poll | yes |
+
+So a single write soon after polling can be lost, even though the keyboard acks
+it, and quiet time afterwards does not recover it. Repeated writes, or a long
+enough quiet period first, get through.
+
+The mechanism is unknown. "Poll 5s, write, nothing further" worked while the
+near-identical 45s-quiet run did not, and each sequence was run only once, so
+the loss may be intermittent. The minimum quiet period (somewhere between 1s and
+20s) was not measured. With the GUI repeating the write 1s apart and polling
+paused, the clock was seen to change after about 1s, i.e. around the second write.
+It sends 4, to leave a margin (`workers.ClockSetWorker`).
+
 ## Confidence
 
 **Confirmed on real hardware.** All nine field assignments in the table above
@@ -254,7 +284,8 @@ vendor app's own output.
 
 Omitting every flag leaves the nine bytes zero, so a bare `--rtc` and the
 GUI's "Set Clock to Now" both still emit exactly the block they emitted before
-any of this was known.
+any of this was known. The GUI sends that block repeatedly; see "Colour polling
+can lose a clock write" above.
 
 The GUI sends the load half already: the Config tab's "Send CPU/GPU Load"
 toggle streams `MonitorSampler`'s values (CPU from `/proc/stat`, GPU from

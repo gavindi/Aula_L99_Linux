@@ -20,10 +20,10 @@ from __future__ import annotations
 
 import pathlib
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from typing import Callable
 
 import defusedxml.ElementTree as safe_ET
-from PySide6.QtCore import QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
@@ -46,7 +46,9 @@ from .key_assignment_dialog import KeyAssignmentDialog
 from .keyboard_overlay import KeyboardOverlay
 from .monitor_stats import MonitorSampler
 from .workers import (
+    CLOCK_SENDS,
     CallableResultWorker,
+    ClockSetWorker,
     KeyboardWorker,
     MonitorStreamWorker,
     read_colors,
@@ -184,6 +186,7 @@ class KeyboardTab(QWidget):
         self._poll_busy = False
         self._external_busy = False
         self._pending_write = None
+        self._pending_monitor = False
         self._monitor_worker = None
         self._monitor_thread = None
         self._monitoring = False
@@ -369,8 +372,10 @@ class KeyboardTab(QWidget):
 
     def set_clock_now(self) -> None:
         """Set the keyboard's onboard RTC to the host's current time. Called
-        from the Config tab's button."""
-        self._run_transactions(kb_protocol.build_rtc_transfer(datetime.now()))
+        from the Config tab's button. Takes about 4s: the write has to be
+        repeated while colour polling is paused, or the panel can miss it
+        (see ClockSetWorker). Being busy is what holds polling off."""
+        self._run_worker(ClockSetWorker, CLOCK_SENDS)
 
     def set_poll_interval(self, interval_ms: int) -> None:
         """Retune colour polling live, from the Config tab's spin box."""
@@ -396,7 +401,14 @@ class KeyboardTab(QWidget):
         return self._busy
 
     def _run_transactions(self, transactions: list) -> None:
-        if self._busy or self._monitoring:
+        self._run_worker(
+            lambda device_path: KeyboardWorker(device_path, transactions),
+            len(transactions))
+
+    def _run_worker(self, make_worker: Callable[[str], QObject], steps: int) -> None:
+        """Run `make_worker(device_path)` as this tab's one device write.
+        `steps` is how many progress reports it will make."""
+        if self._busy or self._monitoring or self._pending_monitor:
             return
         device_path = self._selector.current_path()
         if device_path is None:
@@ -404,7 +416,7 @@ class KeyboardTab(QWidget):
             return
 
         self._set_busy(True)
-        self.write_progress.emit(0, max(len(transactions), 1))
+        self.write_progress.emit(0, max(steps, 1))
         self._debug_log.clear()
 
         if self._poll_busy:
@@ -413,15 +425,17 @@ class KeyboardTab(QWidget):
             # the interleaving _on_poll_tick's own guard exists to prevent.
             # Queue it; _on_poll_thread_stopped starts it once that read
             # actually finishes, typically well under a poll interval later.
-            self._pending_write = (device_path, transactions)
+            self._pending_write = (device_path, make_worker)
             return
-        self._start_write(device_path, transactions)
+        self._start_write(device_path, make_worker)
 
-    def _start_write(self, device_path: str, transactions: list) -> None:
+    def _start_write(
+        self, device_path: str, make_worker: Callable[[str], QObject]
+    ) -> None:
         # See lighting_tab.py's _run_transactions for why `_worker`/`_thread`
         # are kept referenced until `thread.finished` (not `worker.finished`)
         # and why `_busy` is only cleared there.
-        self._worker = KeyboardWorker(device_path, transactions)
+        self._worker = make_worker(device_path)
         self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_finished)
         self._thread = start_worker(self._worker)
@@ -471,6 +485,13 @@ class KeyboardTab(QWidget):
             QMessageBox.warning(self, "Keyboard", "No device selected.")
             return
 
+        if self._poll_busy:
+            # Same reason as _run_worker's queue: a colour read is using the
+            # device, and starting now can make either side time out.
+            # _on_poll_thread_stopped starts the stream once it finishes.
+            self._pending_monitor = True
+            return
+
         # The sampler is created up front on the GUI thread and handed to the
         # worker, which runs it on its own thread; it keeps only its own
         # /proc/stat deltas as state, so sharing it across the two threads is
@@ -498,6 +519,7 @@ class KeyboardTab(QWidget):
         every alternative means threading a continuation through every caller
         for a delay too short to see.
         """
+        self._pending_monitor = False
         if not self._monitoring:
             return
         self._monitor_worker.stop()
@@ -560,9 +582,12 @@ class KeyboardTab(QWidget):
     def _on_poll_thread_stopped(self) -> None:
         self._poll_busy = False
         if self._pending_write is not None:
-            device_path, transactions = self._pending_write
+            device_path, make_worker = self._pending_write
             self._pending_write = None
-            self._start_write(device_path, transactions)
+            self._start_write(device_path, make_worker)
+        elif self._pending_monitor:
+            self._pending_monitor = False
+            self._start_monitor_stream()
 
     def shutdown(self) -> None:
         """Called by MainWindow just before the app closes. Colour polling

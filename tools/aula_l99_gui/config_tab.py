@@ -75,6 +75,9 @@ class ConfigTab(QWidget):
 
         row = QHBoxLayout()
         self.set_clock_button = QPushButton("Set Clock to Now")
+        self.set_clock_button.setToolTip(
+            "Takes about 4 seconds: the time is sent repeatedly so the "
+            "panel picks it up.")
         self.set_clock_button.clicked.connect(self.set_clock_requested)
         row.addWidget(self.set_clock_button)
         row.addStretch(1)

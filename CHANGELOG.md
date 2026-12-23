@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.21] - 2026-12-24
+
+**"Set Clock to Now" now actually changes the panel's clock.** The button sent
+one clock write between the Keyboard tab's colour polls. The keyboard acked it,
+so the log said "ok", but the panel's clock did not change. Hardware tests
+showed that a single write soon after colour polling can be lost, while repeated
+writes with polling paused get through. The reason inside the firmware is not
+known; the full test table is in `re_notes/system_monitor_block.md`.
+
+### Fixed
+- `tools/aula_l99_gui/workers.py`: new `ClockSetWorker` sends the clock 4 times,
+  1s apart, with a fresh timestamp each time.
+- `tools/aula_l99_gui/keyboard_tab.py`: `set_clock_now()` uses it, and colour
+  polling stays paused until it finishes.
+- `tools/aula_l99_gui/keyboard_tab.py`: "Send CPU/GPU Load" now waits for a
+  colour read already in progress instead of using the keyboard at the same
+  time, the likely cause of an occasional `Connection timed out` on start.
+- `tools/aula_l99_gui/monitor_stats.py`: GPU load is now read for every send.
+  It was read once when the stream started and then repeated until it stopped.
+
+### Changed
+- Setting the clock now takes about 4 seconds, during which the app is busy and
+  other device actions wait. The button's tooltip says so. On hardware the clock
+  changed after about 1 second; the remaining writes are margin.
+
+### Added
+- `tools/aula_l99_gui/tests/test_set_clock.py`.
+
 ## [0.10.20] - 2026-09-18
 
 **Narrowed `[0.10.19]`'s firmware find to two specific candidate images, each

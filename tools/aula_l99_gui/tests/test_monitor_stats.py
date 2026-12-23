@@ -26,7 +26,6 @@ def test_cpu_load_first_sample_is_zero_then_delta_percent(monkeypatch):
     monkeypatch.setattr("builtins.open", _fake_open_for(lines))
 
     sampler = MonitorSampler()
-    sampler._gpu_load = 0
 
     assert sampler.cpu_load() == 0  # no prior sample yet
     assert sampler.cpu_load() == 30  # 300 of 1000 ticks busy since last sample
@@ -39,7 +38,6 @@ def test_cpu_load_returns_zero_when_proc_stat_unreadable(monkeypatch):
     monkeypatch.setattr("builtins.open", broken_open)
 
     sampler = MonitorSampler()
-    sampler._gpu_load = 0
 
     assert sampler.cpu_load() == 0
 
@@ -56,7 +54,7 @@ def test_gpu_load_prefers_nvidia_smi(monkeypatch):
 
     sampler = MonitorSampler()
     assert sampler.gpu_load() == 42
-    assert sampler.gpu_load() == 42  # cached, no second probe
+    assert sampler.gpu_load() == 42
 
 
 def test_gpu_load_falls_back_to_drm_sysfs(monkeypatch):
@@ -129,3 +127,20 @@ def _fake_open_for(lines):
         return _Reader()
 
     return fake_open
+
+
+def test_gpu_load_is_read_again_on_every_call(monkeypatch):
+    from aula_l99_gui import monitor_stats
+
+    readings = iter([76, OSError("busy"), 12])
+
+    def probe():
+        value = next(readings)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(monitor_stats, "_resolve_gpu_probe", lambda: probe)
+    sampler = monitor_stats.MonitorSampler()
+    # A failed read reports 0 for that call only.
+    assert [sampler.gpu_load() for _ in range(3)] == [76, 0, 12]

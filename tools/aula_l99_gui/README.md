@@ -123,7 +123,8 @@ the 2.4G radio-wave icon (`24g_mode.png`) over the dongle, the USB-plug icon
 - **Effect**: pick one of the 20 built-in effects (tagged confirmed/untested — see
   `aula_l99_hacky/README.md` for what that means) plus speed and brightness, and run
   it.
-- **Clock**: set the keyboard's RTC to the current time.
+- **Clock**: set the keyboard's RTC to the current time. Takes about 4 seconds,
+  because the write is repeated with colour polling paused.
 
 **Touchscreen tab**
 - **Upload Image**: send a single image to `photo-frame` or `background`. Pick an

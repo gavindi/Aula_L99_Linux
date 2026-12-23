@@ -36,6 +36,12 @@ STREAM_GAP_SECONDS = 0.003
 # third of it doesn't.
 PREVIEW_EVERY_N_FRAMES = 3
 
+# How often "Set Clock to Now" repeats its write (see ClockSetWorker). These
+# On hardware the panel's clock changed about 1s in, i.e. around the second
+# send; 4 leaves a margin.
+CLOCK_SENDS = 4
+CLOCK_SEND_INTERVAL_SECONDS = 1.0
+
 
 def start_worker(worker: QObject) -> QThread:
     """Move `worker` onto a new QThread and start it.
@@ -134,6 +140,72 @@ class KeyboardWorker(QObject):
             )
         except (FileNotFoundError, PermissionError, TimeoutError, OSError) as exc:
             self.finished.emit(False, str(exc))
+
+
+class ClockSetWorker(QObject):
+    """Sets the keyboard's clock, resending it `sends` times.
+
+    One write is not enough here: when the Keyboard tab's colour polling
+    (OP_COLOR_QUERY) has just been running, the keyboard acks an RTC write but
+    the panel's clock does not change. Repeating the write with polling paused
+    gets through -- see re_notes/system_monitor_block.md for the hardware
+    tests. The caller must keep polling off until this worker's thread stops.
+
+    Each send carries a fresh timestamp and opens the device anew, which is
+    the sequence that was tested.
+    """
+
+    progress = Signal(int, int, str, bool)  # index, total, name, acked
+    finished = Signal(bool, str)
+
+    def __init__(self, device_path: str, sends: int = CLOCK_SENDS,
+                 interval: float = CLOCK_SEND_INTERVAL_SECONDS,
+                 gap: float = kb_protocol.PACKET_GAP_SECONDS,
+                 timeout: float = 1.0):
+        super().__init__()
+        self._device_path = device_path
+        self._sends = sends
+        self._interval = interval
+        self._gap = gap
+        self._timeout = timeout
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            last_acked = False
+            for i in range(self._sends):
+                if i:
+                    time.sleep(self._interval)
+                with HidrawTransport(
+                        self._device_path, timeout_seconds=self._timeout) as transport:
+                    # A list, not a generator: every transaction must be sent
+                    # even after one goes unacked, or the session stays open.
+                    last_acked = all([
+                        self._send(transport, tx)
+                        for tx in kb_protocol.build_rtc_transfer(datetime.now())
+                    ])
+                self.progress.emit(i, self._sends, "clock", last_acked)
+            # Only the last send matters: it carries the newest time.
+            self.finished.emit(
+                last_acked, "ok" if last_acked else "last clock write not acked")
+        except OSError as exc:
+            self.finished.emit(False, str(exc))
+
+    def _send(self, transport, tx) -> bool:
+        attempts = kb_protocol.SESSION_OPEN_RETRIES if tx.retry_until_ack else 1
+        for attempt in range(1, attempts + 1):
+            transport.set_feature(bytes([kb_protocol.REPORT_ID]) + tx.outgoing)
+            time.sleep(self._gap)
+            if not tx.expect_reply:
+                return True
+            reply = transport.get_feature(
+                kb_protocol.REPORT_ID, kb_protocol.PACKET_SIZE + 1)[1:]
+            time.sleep(self._gap)
+            if _is_acked(tx, reply):
+                return True
+            if attempt < attempts:
+                time.sleep(kb_protocol.RETRY_DELAY_SECONDS)
+        return False
 
 
 class ColorStreamWorker(QObject):
