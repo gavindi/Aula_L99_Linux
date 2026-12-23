@@ -492,13 +492,27 @@ def test_an_unknown_address_has_no_capacity_to_check_against():
     protocol.check_upload_fits(10_000_000, 0x0DEADBEE)
 
 
-def test_the_gif_slot_is_capped_at_the_estimated_hardware_ceiling():
-    assert (protocol.SLOT_CAPACITY[protocol.GIF_FLASH_BASE]
-            == protocol.ESTIMATED_GIF_SLOT_CAPACITY_BYTES)
+def test_the_gif_slot_is_capped_at_the_factory_animation():
+    """AULA's flash image has a second UI project just above its GIF, so the
+    cap must stop short of it."""
+    cap = protocol.SLOT_CAPACITY[protocol.GIF_FLASH_BASE]
+    assert cap == protocol.FACTORY_GIF_BLOB_BYTES
+    assert protocol.GIF_FLASH_BASE + cap == 0x05B0D07C
+    assert protocol.GIF_FLASH_BASE + cap <= protocol.FACTORY_DATA_AFTER_GIF_BASE
+
+    protocol.check_upload_fits(cap, protocol.GIF_FLASH_BASE)
     with pytest.raises(ValueError):
-        protocol.build_upload(
-            b"\x00" * (protocol.ESTIMATED_GIF_SLOT_CAPACITY_BYTES + 1),
-            protocol.GIF_FLASH_BASE)
+        protocol.build_upload(b"\x00" * (cap + 1), protocol.GIF_FLASH_BASE)
+
+
+def test_a_full_length_dithered_gif_is_refused():
+    """200 raw-bitmap frames, ~30.8MB: reachable from the GUI, and it would
+    overwrite the data that follows the GIF."""
+    raw_frame = (protocol.GIF_TOC_ENTRY_SIZE + protocol.GIF_FRAME_PREFIX_SIZE
+                 + protocol.PANEL_WIDTH * protocol.PANEL_HEIGHT)
+    with pytest.raises(ValueError):
+        protocol.check_upload_fits(
+            protocol.MAX_GIF_FRAMES * raw_frame, protocol.GIF_FLASH_BASE)
 
 
 def test_the_two_measurable_slots_match_the_firmware_table_stride():

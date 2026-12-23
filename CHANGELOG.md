@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.22] - 2026-12-24
+
+**Lowered the GIF/video upload limit from about 61.75 MB to 26,005,628 bytes, the
+size of AULA's own factory animation.** The old limit assumed the flash above the
+GIF was free. AULA's factory flash image has a second UI project there, starting
+at `0x05B10000`, just after the factory GIF. A long dithered GIF (200 full-screen
+frames is about 30.8 MB) would have overwritten it while the panel acked every
+packet. Whether the panel uses that data is unknown. Prompted by the research in
+<https://github.com/gregbrunk/l99-control-center> and checked against the reset
+package; details are in `re_notes/flash_slot_table.md`.
+
+### Changed
+- `tools/aula_l99_screen/protocol.py`: `SLOT_CAPACITY[GIF_FLASH_BASE]` is now
+  `FACTORY_GIF_BLOB_BYTES`. `ESTIMATED_GIF_SLOT_CAPACITY_BYTES` is renamed
+  `NAND_REMAINING_ABOVE_GIF_BASE_BYTES` and no longer enforced.
+- Full-screen dithered animations are now limited to about 168 frames.
+
 ## [0.10.21] - 2026-12-24
 
 **"Set Clock to Now" now actually changes the panel's clock.** The button sent

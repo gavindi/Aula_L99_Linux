@@ -16,6 +16,10 @@ Result up front, in two parts:
    figure out outright — see "Why the GIF slot is not one stride" below. That section is the
    most important one in this file.
 
+**Update, 2026-12-24:** AULA's factory flash image shows other data right after the
+factory GIF, so the enforced GIF limit is now the factory GIF's own size, 26,005,628
+bytes. See "What follows the GIF in the factory image".
+
 ## The host binaries have nothing
 
 Worth recording as a dead end so it isn't re-walked. Searched for the three known bases
@@ -272,6 +276,48 @@ the one actually populated (plausible, but not read off a real unit's JEDEC ID),
 shape, not independently confirmed). Treat `0x03DC0000` as the best current estimate, not a
 hardware-measured fact — the same distinction this file has drawn throughout.
 
+**Superseded as a limit.** The arithmetic gives what is left of the chip, not what is free:
+the factory image below has other data in that space.
+
+## What follows the GIF in the factory image
+
+Found 2026-12-24, prompted by the research notes in
+<https://github.com/gregbrunk/l99-control-center> (`research/FINDINGS.md`), which report the
+factory GIF's size and that file offsets in `UartTFT-II_Flash.bin` equal the upload
+protocol's addresses. The GIF size and layout below were re-checked here against
+`Windows/L99 reset firmware 2026.5.25/`; the second project is not mentioned in their notes.
+
+`UartTFT-II_Flash.bin` is stored uncompressed in the "Screen reset firmware" exe at file
+offset `0x3fdd1b4`: 127,599,044 bytes, SHA-256
+`4cb3fa5c77eea973a2b62ca61873f071692694f4c9a1832507fe2c8c9ba582b4`, matching the hash
+published there. It can be read straight out without running the exe.
+
+| Range | Content |
+|---|---|
+| `0x00000000`-`0x00A355EC` | UI project: header, pages, icons, animations |
+| to `0x04000000` | zero |
+| `0x04000000`-`0x04120000` | three 320x480 images, `0x60000` apart |
+| `0x04120000`-`0x041E0000` | zero (includes the background slot) |
+| `0x041E0000` | photo-frame image |
+| `0x04240000`-`0x05B0D07C` | factory GIF: 171 frames, 26,005,628 bytes with its TOC |
+| to `0x05B10000` | zero |
+| `0x05B10000`-`0x079B01C4` | **a second UI project**, 32,113,092 bytes |
+
+The second project starts with the same header words as the first. Its first `0x620000` bytes
+are nearly identical to the first project's; after that they differ, and it runs about 21 MB
+longer.
+
+So a GIF over 26,017,792 bytes (`0x05B10000 - 0x04240000`) overwrites it, and the panel acks
+every packet regardless. That was reachable: 200 raw-bitmap (dithered) 320x480 frames come to
+about 30.8 MB, which the previous ~61.75 MB cap allowed.
+
+**Not known:** whether the panel ever reads the second project, or whether it is a leftover
+from an earlier build. The file also only shows the factory state, not what a particular unit
+holds now. The cap assumes it matters.
+
+This also settles `0x04060000` and `0x040C0000`: they hold 320x480 images, probably the
+wallpapers offered by the panel's own background picker. `0x04120000` is empty.
+
 ## What this does and doesn't establish
 
 Establishes: the panel's firmware holds a six-entry list of flash bases on a uniform
@@ -281,23 +327,20 @@ contains no flash map at all; and the flash chip is a 128 MB NAND part (GD5F1G/W
 per the schematic's BOM and the arithmetic above ruling out every NOR alternative.
 
 Does not establish, with full certainty: the GIF slot's exact extent. It is bounded below
-by roughly 22 MB if the vendor's own 214-frame asset is uploadable through this path at
-real-content rates, and now has a reasoned upper estimate of `0x03DC0000` (~61.75 MB) from
-the NAND capacity calculation above — an inference chain, not a direct measurement.
-`SLOT_CAPACITY[GIF_FLASH_BASE]` in `protocol.py` now enforces this estimate in place of the
-older `VENDOR_MAX_GIF_BLOB_BYTES` (13.2 MB) format-derived stand-in, which remains
-documented for reference as a separate, distinctly-weaker figure.
+by the 26,005,628-byte factory GIF, and other data starts 12,164 bytes after that GIF ends.
+`SLOT_CAPACITY[GIF_FLASH_BASE]` in `protocol.py` enforces the factory GIF's size, replacing
+the ~61.75 MB chip-capacity estimate. The CLI separately refuses anything over
+`VENDOR_MAX_GIF_BLOB_BYTES` (13.2 MB) unless given `--force-size`.
 
 No seventh table entry was found: `0x042A0000` occurs 74 times across the file and
 `0x04300000` 299 times, both in the noise band for arbitrary 64KB-aligned values, and
 neither appears adjacent to the table.
 
-Also unidentified: slots 1-3 (`0x04060000`, `0x040C0000`, `0x04120000`).
+Slots 1-3 (`0x04060000`, `0x040C0000`, `0x04120000`): see the factory image section above.
 
 ## Where to look next
 
-The flash-chip-size angle above is now resolved to a reasoned estimate; two ways to firm it
-up further remain open:
+Ways to find the slot's true extent:
 
 - The **erase-sector loop** in the same firmware: whatever it erases before writing an
   animation is the slot, stated directly rather than inferred from a base list or a BOM
@@ -305,8 +348,8 @@ up further remain open:
 - A capture of the **vendor uploading one of its own stock GIFs**. There is still no such
   capture — every one in `wireshark_dumps/` is a 2-3 frame hand-made test — and it would
   settle both the real per-frame rate and the true maximum in one shot. This is the cheapest
-  and most decisive of the two, and would also confirm or refute the `0x04000000`≈byte-0
-  assumption the capacity estimate above rests on.
+  and most decisive of the two, and would show how the vendor app treats a large animation.
+- Finding out whether the panel's firmware ever reads the project at `0x05B10000`.
 
 ## Reproducing
 

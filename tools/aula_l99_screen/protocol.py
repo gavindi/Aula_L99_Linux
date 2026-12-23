@@ -1658,27 +1658,24 @@ VENDOR_OBSERVED_MAX_GIF_BLOB_BYTES = 315392
 # chip: BOM options from the new schematic."
 LT168B_NAND_FLASH_CAPACITY_BYTES = 0x08000000  # 128MB, GD5F1G / W25N01G
 
-# GIF is the last entry in the firmware's partition table, with no next base
-# to subtract a size from -- this treats 0x04000000 as approximately the
-# chip's own byte 0 (slot 1 sits just 0x60000 past it, reading as "first slot
-# starts right after a small reserved/config region") to get an upper bound
-# from the chip's total capacity instead. A real, hardware-backed estimate,
-# but still an inference chain (which BOM option is actually populated;
-# whether 0x04000000 truly is close to byte 0) -- weaker than the
-# BKG/PHOTO_FRAME slot sizes above, which are confirmed twice over. See
-# re_notes/flash_slot_table.md for the full reasoning and its limits.
-ESTIMATED_GIF_SLOT_CAPACITY_BYTES = (
+# What is left of that chip above the GIF base, ~61.75MB. NOT the slot's size
+# and not enforced: it was the cap until 0.10.22, on the assumption that
+# nothing follows the GIF, which the factory flash image disproves (below).
+NAND_REMAINING_ABOVE_GIF_BASE_BYTES = (
     LT168B_NAND_FLASH_CAPACITY_BYTES - GIF_FLASH_BASE
-)  # 0x03DC0000, ~61.75MB
+)  # 0x03DC0000
 
-# Enforced, via check_upload_fits(). Supersedes the older
-# VENDOR_MAX_GIF_BLOB_BYTES stand-in (13.2MB, derived purely from the
-# vendor's own format limits, kept above for reference) now that a
-# hardware-backed estimate exists -- strictly larger, so this only relaxes
-# what was an overly conservative cap: protocol.py already noted a 200-frame
-# raw-bitmap (dithered) animation runs to ~30.8MB, which the old cap wrongly
-# refused despite there being no evidence the flash itself couldn't hold it.
-SLOT_CAPACITY[GIF_FLASH_BASE] = ESTIMATED_GIF_SLOT_CAPACITY_BYTES
+# Size of the factory animation in AULA's own UartTFT-II_Flash.bin: 171 frames
+# plus its 3420-byte TOC, at 0x04240000..0x05B0D07C. Known to fit and play.
+FACTORY_GIF_BLOB_BYTES = 26_005_628
+
+# In the same image a second UI project, with its own header, starts here. An
+# upload reaching it overwrites it and is still acked. Whether the panel uses
+# that copy is unknown. See re_notes/flash_slot_table.md.
+FACTORY_DATA_AFTER_GIF_BASE = 0x05B10000
+
+# Enforced, via check_upload_fits().
+SLOT_CAPACITY[GIF_FLASH_BASE] = FACTORY_GIF_BLOB_BYTES
 
 # Bytes 0-1 and 6-7 of every frame's sub-header have been byte-identical
 # across every captured frame regardless of content, in every capture in
